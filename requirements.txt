@@ -1,0 +1,6 @@
+streamlit>=1.45
+plotly>=5.22
+pandas>=2.2
+numpy>=1.26
+openpyxl>=3.1
+anthropic>=0.40   # opcional: solo para el resumen con IA
