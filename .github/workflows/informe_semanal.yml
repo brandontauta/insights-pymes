@@ -1,0 +1,33 @@
+# Informe semanal automático (WBS 4.3): cada lunes a las 7:00 a. m. de Colombia
+name: Informe semanal
+
+on:
+  schedule:
+    - cron: "0 12 * * 1"      # 12:00 UTC = 7:00 a. m. Bogotá
+  workflow_dispatch:           # botón "Run workflow" para generarlo a mano
+
+permissions:
+  contents: write
+
+jobs:
+  informe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Generar informes
+        env:
+          SMTP_SERVIDOR: ${{ secrets.SMTP_SERVIDOR }}
+          SMTP_USUARIO: ${{ secrets.SMTP_USUARIO }}
+          SMTP_CLAVE: ${{ secrets.SMTP_CLAVE }}
+        run: python generar_informe.py
+      - name: Guardar informes en el repositorio
+        run: |
+          git config user.name "informe-semanal[bot]"
+          git config user.email "informe-semanal@users.noreply.github.com"
+          git add informes
+          git commit -m "Informe semanal $(date +%Y-%m-%d)" || echo "Sin cambios"
+          git push
