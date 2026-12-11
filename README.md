@@ -23,9 +23,17 @@ motor/
   insights.py          hallazgos en español (reglas) + resumen con IA opcional
   graficos.py          gráficas Plotly
   informe.py           informe HTML descargable
+  semanal.py           resumen semanal y alertas por umbral
+generar_informe.py     informe semanal automático (lo corre GitHub Actions cada lunes)
+informes_config.json   empresas, archivos y destinatarios del informe semanal
+tests/                 pruebas automáticas (pytest)
+.github/workflows/     pruebas en cada cambio + informe de los lunes
 demos/                 datos de ejemplo (Fontanar y Minimercado La Esquina)
 .streamlit/config.toml colores y límite de carga (50 MB)
+DOCUMENTACION_TECNICA.md  arquitectura, decisiones y operación
 ```
+
+Para correr las pruebas: `python -m pip install pytest` y luego `python -m pytest -v`.
 
 ## 1. Correr en tu PC (unos 5 minutos)
 
@@ -80,7 +88,8 @@ A la IA solo se le envían los hallazgos ya calculados (cifras agregadas). Nunca
 | Detección automática de columnas, editable por el usuario | Plantillas de KPIs por industria |
 | Limpieza y anonimización automáticas | Varias empresas, cada una con usuario y contraseña |
 | Dashboard automático | Dashboards que arma el usuario |
-| Hallazgos por reglas + resumen con IA opcional | Alertas por WhatsApp o correo, informe semanal automático |
+| Hallazgos por reglas + resumen con IA opcional | Alertas por WhatsApp |
+| Informe semanal automático con alertas (correo opcional) | Panel de alertas en tiempo real |
 | Pronóstico de 4 semanas validado | Pronóstico por sede o producto |
 
 **Privacidad:** los archivos se procesan en memoria y no se guardan en ningún servidor.

@@ -1,0 +1,9 @@
+{
+  "_nota": "Una entrada por empresa. 'destinatarios' recibe el informe por correo si se configuran los secretos SMTP en GitHub.",
+  "empresas": [
+    {"empresa": "Minimercado La Esquina", "archivo": "demos/minimercado_la_esquina_ventas.csv",
+     "destinatarios": [], "umbrales": {"caida_total_pct": 15, "caida_categoria_pct": 20}},
+    {"empresa": "C.C. Fontanar - Afluencia", "archivo": "demos/fontanar_afluencia_accesos.csv", "destinatarios": []},
+    {"empresa": "C.C. Fontanar - Mesa de ayuda TI", "archivo": "demos/fontanar_tickets_ti.csv", "destinatarios": []}
+  ]
+}

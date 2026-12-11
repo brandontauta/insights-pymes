@@ -11,7 +11,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from motor import analisis, calidad, graficos, informe, insights, perfilado, pronostico
+from motor import analisis, calidad, graficos, informe, insights, perfilado, pronostico, semanal
 from motor.insights import num
 
 st.set_page_config(page_title="Insights Pymes", page_icon="📊", layout="wide")
@@ -92,7 +92,7 @@ sug = perfilado.sugerir_principales(df, roles_limpios)
 
 with st.sidebar:
     st.divider()
-    pagina = st.radio("Ir a", ["1 · Datos y calidad", "2 · Dashboard", "3 · Insights y pronóstico", "4 · Informe"])
+    pagina = st.radio("Ir a", ["1 · Datos y calidad", "2 · Dashboard", "3 · Insights y pronóstico", "4 · Alertas de la semana", "5 · Informe"])
     st.divider()
     with st.expander("Ajustes del análisis", expanded=False):
         fechas = [c for c, r in roles_limpios.items() if r == "fecha"]
@@ -231,9 +231,48 @@ elif pagina.startswith("3"):
         st.download_button("⬇️ Descargar pronóstico (CSV)", tabla.to_csv(index=False).encode("utf-8-sig"),
                            file_name="pronostico_4_semanas.csv", mime="text/csv")
 
-# ================================================================== 4. INFORME
+# ================================================================== 4. ALERTAS DE LA SEMANA
+elif pagina.startswith("4"):
+    st.subheader("4 · Alertas de la semana")
+    if not fecha:
+        st.warning("Las alertas necesitan una columna de fecha.")
+        st.stop()
+    st.caption("Compara la última semana completa (lunes a domingo) con el promedio de las 4 anteriores. "
+               "Ajusta los umbrales a lo que para tu negocio es una señal de alarma.")
+    with st.expander("⚙️ Umbrales de alerta", expanded=False):
+        u1, u2, u3 = st.columns(3)
+        umbr = semanal.Umbrales(
+            caida_total_pct=u1.slider("Caída total (%)", 5, 50, 15),
+            subida_total_pct=u2.slider("Subida total (%)", 10, 100, 25),
+            caida_categoria_pct=u3.slider("Caída por categoría (%)", 10, 60, 20))
+    pron = calcular_pronostico(serie)
+    r = semanal.resumir(df, fecha, medida, categorias, umbr, pron)
+    if r is None:
+        st.info("Se necesitan al menos 5 semanas de datos para comparar.")
+        st.stop()
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric(f"Semana {r.desde:%d/%m}–{r.hasta:%d/%m}", q(r.total), border=True)
+    k2.metric("vs. promedio 4 semanas", f"{num(r.variacion_pct, 1)} %", f"{num(r.variacion_pct, 1)} %", border=True)
+    k3.metric("Mejor día", r.mejor_dia[0].capitalize(), border=True)
+    k4.metric("Próxima semana (pronóstico)", q(r.proxima_semana) if r.proxima_semana else "—", border=True)
+    st.markdown(f"#### Alertas ({len(r.alertas)})")
+    if not r.alertas:
+        st.success("✅ Sin alertas esta semana con los umbrales actuales.")
+    for a in r.alertas:
+        (st.error if a["nivel"] == "alta" else st.warning)(f"**{a['titulo']}** — {a['detalle']}")
+    if r.top is not None:
+        st.markdown(f"#### Por {r.top.index.name}")
+        t = pd.DataFrame({"Esta semana": r.top["semana"].map(q), "Promedio 4 semanas": r.top["promedio_4"].map(q),
+                          "Variación": r.top["variacion_pct"].map(lambda v: "—" if pd.isna(v) else f"{'+' if v >= 0 else ''}{num(v, 1)} %")},
+                         index=r.top.index)
+        st.dataframe(t)
+    st.download_button("⬇️ Descargar informe semanal (HTML)", semanal.informe_html(empresa, r, medida).encode("utf-8"),
+                       file_name=f"informe_semanal_{r.desde:%Y-%m-%d}.html", mime="text/html", type="primary")
+    st.caption("Este mismo informe se genera solo cada lunes a las 7:00 a. m. (GitHub Actions) y se puede enviar por correo a los responsables.")
+
+# ================================================================== 5. INFORME
 else:
-    st.subheader("4 · Informe para el gerente")
+    st.subheader("5 · Informe para el gerente")
     if not fecha:
         st.warning("El informe necesita una columna de fecha.")
         st.stop()
