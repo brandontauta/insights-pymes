@@ -174,3 +174,81 @@ def test_informes_se_generan(tienda):
     r = semanal.resumir(limpio, sug["fecha"], sug["medida"], sug["categorias"])
     hs = semanal.informe_html("Minimercado La Esquina", r, sug["medida"])
     assert "Minimercado La Esquina" in h and "Informe semanal" in hs and re.search(r"\$ [\d.]+", hs)
+
+
+# ---------------------------------------------------------------- Excel "desordenado" y Excel acoplado
+def excel_desordenado() -> bytes:
+    """Excel como los de verdad: hoja de resumen primero, títulos encima de la tabla, varias hojas."""
+    from openpyxl import Workbook
+    wb = Workbook()
+    r = wb.active
+    r.title = "Resumen"
+    r["A1"] = "Resumen del inventario"
+    r["A3"], r["B3"] = "Hoja", "Registros"
+    r["A4"], r["B4"] = "Equipos", 30
+    e = wb.create_sheet("Equipos")
+    e["A1"] = "Inventario de equipos 2026"
+    e.append([])
+    e.append(["Marca", "Modelo", "Serial", "Ubicación"])
+    for i in range(30):
+        e.append([["HP", "Lenovo", "Dell"][i % 3], f"M-{i % 4}", f"SN{1000 + i}", ["Piso 1", "Piso 2", "Bodega"][i % 3]])
+    c = wb.create_sheet("Celulares")
+    c.append(["Celular", "Plan", "IMEI", "Equipo"])
+    for i in range(12):
+        c.append([f"31{i:08d}", ["HK4", "HM3"][i % 2], 354775290000000 + i, "Samsung A25"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_excel_elige_la_hoja_con_datos_y_salta_titulos():
+    b = excel_desordenado()
+    hojas = perfilado.listar_hojas(b, "inv.xlsx")
+    assert hojas[0]["hoja"] == "Equipos"                      # no la hoja de resumen
+    df = perfilado.leer_archivo(b, "inv.xlsx")
+    assert list(df.columns) == ["Marca", "Modelo", "Serial", "Ubicación"] and len(df) == 30
+    roles = perfilado.detectar_roles(df)
+    assert roles["Serial"] == "id" and roles["Marca"] == "categoria"
+
+
+def test_excel_une_todas_las_hojas():
+    df = perfilado.leer_archivo(excel_desordenado(), "inv.xlsx", perfilado.TODAS)
+    assert "Hoja" in df.columns and set(df["Hoja"]) == {"Equipos", "Celulares"} and len(df) == 42
+    roles = perfilado.detectar_roles(df)
+    assert roles["IMEI"] == "id" and roles["Celular"] == "personal"   # números largos no se suman; teléfonos se protegen
+
+
+def test_excel_acoplado_trae_columnas_para_llenar_y_se_vuelve_a_leer():
+    from motor import plantilla
+    from openpyxl import load_workbook
+    df = perfilado.leer_archivo(excel_desordenado(), "inv.xlsx")
+    roles = perfilado.detectar_roles(df)
+    sug = perfilado.sugerir_principales(df, roles)
+    diag = plantilla.diagnostico(df, roles, sug)
+    assert {r["clave"] for r in diag["faltan"]} == {"fecha", "medida"}
+    contenido = plantilla.excel_acoplado(df, roles, sug, "Prueba")
+    wb = load_workbook(io.BytesIO(contenido))
+    assert wb.sheetnames[0] == "Cómo mejorar tus datos" and "Datos" in wb.sheetnames
+    ws = wb["Datos"]
+    titulos = [c.value for c in ws[1]]
+    assert titulos[0] == "Fecha de compra ✎" and titulos[1] == "Costo de compra ✎"
+    assert ws.max_row == 31                                  # los 30 registros del usuario
+    # el usuario llena las columnas nuevas y vuelve a subir el archivo
+    from datetime import date
+    for i in range(2, 32):
+        ws.cell(row=i, column=1, value=date(2025, 1 + i % 12, 1))
+        ws.cell(row=i, column=2, value=1_000_000 + i * 1000)
+    buf = io.BytesIO()
+    wb.save(buf)
+    df2 = perfilado.leer_archivo(buf.getvalue(), "inv_acoplado.xlsx")
+    roles2 = perfilado.detectar_roles(df2)
+    sug2 = perfilado.sugerir_principales(df2, roles2)
+    assert sug2["fecha"] == "Fecha de compra" and sug2["medida"] == "Costo de compra"
+
+
+def test_formato_de_ejemplo():
+    from motor import plantilla
+    for tipo in ("ventas", "inventario", "tickets"):
+        df = perfilado.leer_archivo(plantilla.formato_ideal_excel(tipo), "f.xlsx")
+        sug = perfilado.sugerir_principales(df, perfilado.detectar_roles(df))
+        assert sug["fecha"] and sug["medida"], tipo

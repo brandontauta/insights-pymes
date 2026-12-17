@@ -11,7 +11,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from motor import analisis, calidad, graficos, informe, insights, perfilado, pronostico, semanal
+from motor import analisis, calidad, graficos, informe, insights, perfilado, plantilla, pronostico, semanal
 from motor.insights import num
 
 st.set_page_config(page_title="Insights Pymes", page_icon="📊", layout="wide")
@@ -36,9 +36,19 @@ div[data-testid="stMetricValue"]{font-size:1.6rem}
 
 # ------------------------------------------------------------------ carga y procesamiento (con caché)
 @st.cache_data(show_spinner=False)
-def cargar(contenido: bytes, nombre: str):
-    df = perfilado.leer_archivo(contenido, nombre)
+def hojas_del_excel(contenido: bytes, nombre: str):
+    return perfilado.listar_hojas(contenido, nombre)
+
+
+@st.cache_data(show_spinner=False)
+def cargar(contenido: bytes, nombre: str, hoja: str | None):
+    df = perfilado.leer_archivo(contenido, nombre, hoja)
     return df, perfilado.detectar_roles(df)
+
+
+@st.cache_data(show_spinner=False)
+def excel_acoplado(df: pd.DataFrame, roles: dict, sug: dict, empresa: str, hoja: str | None):
+    return plantilla.excel_acoplado(df, roles, sug, empresa, hoja)
 
 
 @st.cache_data(show_spinner=False)
@@ -65,14 +75,29 @@ with st.sidebar:
     else:
         subido = st.file_uploader("Archivo Excel o CSV", type=["csv", "xlsx", "xls"])
         if not subido:
-            st.info("Sube un archivo con forma de tabla: una fila por registro y una columna por dato "
-                    "(por ejemplo fecha, sede, producto, valor).")
+            st.info("Sube tu Excel tal como lo tienes: la plataforma busca la tabla, entiende las columnas y te dice "
+                    "qué le falta. Si empiezas desde cero, descarga un formato de ejemplo.")
+            tipo = st.selectbox("Formato de ejemplo", ["ventas", "inventario", "tickets"], format_func=str.capitalize)
+            st.download_button("⬇️ Descargar formato de ejemplo (Excel)", plantilla.formato_ideal_excel(tipo),
+                               file_name=f"formato_insights_pymes_{tipo}.xlsx",
+                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
             st.stop()
         contenido, nombre, empresa_def = subido.getvalue(), subido.name, Path(subido.name).stem.replace("_", " ").title()
     empresa = st.text_input("Nombre de la empresa", empresa_def)
+    hoja, hojas = None, []
+    if nombre.lower().endswith((".xlsx", ".xls", ".xlsm")):
+        try:
+            hojas = hojas_del_excel(contenido, nombre)
+        except Exception:
+            hojas = []
+        if len(hojas) > 1:
+            opciones = [h["hoja"] for h in hojas] + [perfilado.TODAS]
+            etiquetas = {h["hoja"]: f"{h['hoja']} · {h['filas']} filas" for h in hojas}
+            hoja = st.selectbox("Hoja del Excel", opciones, format_func=lambda h: etiquetas.get(h, h),
+                                help="Se elige sola la hoja con más datos. «Todas las hojas» las une en una tabla con la columna «Hoja».")
 
 try:
-    df_raw, roles_auto = cargar(contenido, nombre)
+    df_raw, roles_auto = cargar(contenido, nombre, hoja)
 except Exception as e:  # archivo dañado o formato raro
     st.error(f"No se pudo leer el archivo: {e}")
     st.stop()
@@ -80,7 +105,7 @@ if df_raw.empty:
     st.error("El archivo no tiene filas.")
     st.stop()
 
-clave = hashlib.md5(contenido).hexdigest()[:10]
+clave = hashlib.md5(contenido + str(hoja).encode()).hexdigest()[:10]
 if st.session_state.get("clave") != clave:
     st.session_state.clave = clave
     st.session_state.roles = dict(roles_auto)
@@ -114,6 +139,14 @@ def q(x: float) -> str:
     return f"$ {num(x)}" if dinero else num(x)
 
 
+def ofrecer_excel_acoplado(texto_boton: str = "⬇️ Descargar mi Excel acoplado", tipo: str = "secondary"):
+    """Botón para descargar los datos del usuario en el formato de la plataforma, con las columnas que faltan."""
+    st.download_button(texto_boton, excel_acoplado(df_raw, roles, sug0, empresa, hoja if hoja != perfilado.TODAS else "Todas las hojas"),
+                       file_name=f"{Path(nombre).stem}_acoplado.xlsx", type=tipo,
+                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                       help="Tus mismos datos, ordenados como los lee la plataforma, con columnas nuevas en amarillo para llenar.")
+
+
 serie = analisis.serie_diaria(df, fecha, medida) if fecha else None
 st.title(empresa)
 
@@ -125,6 +158,31 @@ if pagina.startswith("1"):
     c2.metric("Columnas", diag["columnas"], border=True)
     c3.metric("Filas duplicadas", num(diag["duplicados"]), border=True)
     c4.metric("Completitud", f"{num(diag['completitud_pct'], 1)} %", border=True)
+
+    if len(hojas) > 1:
+        st.caption(f"Tu Excel tiene {len(hojas)} hojas con datos. Estoy analizando "
+                   f"«{hoja if hoja != perfilado.TODAS else 'todas las hojas unidas'}»; puedes cambiarla en la barra lateral.")
+    dg = plantilla.diagnostico(df_raw, roles, sug0, hoja)
+    with st.container(border=True):
+        st.markdown("#### 🧭 Qué entendió la plataforma de tu archivo")
+        cols = st.columns(3)
+        for col_ui, r in zip(cols, dg["requisitos"]):
+            if r["ok"]:
+                col_ui.success(f"**{r['requisito']}**  \n✓ «{r['columna']}»  \nHabilita: {r['habilita']}.")
+            else:
+                col_ui.warning(f"**{r['requisito']}**  \n✗ No la encontré. Sugerencia: agrega «{r['sugerida']}».  \n{r['ayuda']}")
+        if dg["faltan"]:
+            st.markdown(f"Con lo que tiene tu archivo ya puedes ver el tablero y los hallazgos. Para un análisis completo, "
+                        f"descarga tu **Excel acoplado**: trae tus mismos datos en el orden que lee la plataforma y "
+                        f"{len(dg['faltan'])} columna(s) nueva(s) en amarillo para llenar. Llénalas y vuelve a subirlo.")
+            ofrecer_excel_acoplado(tipo="primary")
+        else:
+            st.markdown("Tu archivo tiene todo lo necesario para el análisis completo.")
+            ofrecer_excel_acoplado("⬇️ Descargar mi Excel en formato de la plataforma")
+        if dg["mejoras"]:
+            with st.expander(f"Otras mejoras recomendadas ({len(dg['mejoras'])})"):
+                for m in dg["mejoras"]:
+                    st.markdown(f"- {m}")
 
     t1, t2, t3 = st.tabs(["Columnas detectadas", "Limpieza realizada", "Vista previa"])
     with t1:
@@ -152,7 +210,33 @@ if pagina.startswith("1"):
 elif pagina.startswith("2"):
     st.subheader("2 · Dashboard")
     if not fecha:
-        st.warning("No se encontró una columna de fecha. Revisa los roles en «Datos y calidad».")
+        st.info("Tu archivo no tiene fechas, así que este tablero muestra cómo se reparten tus registros. "
+                "Para ver tendencias, alertas y pronóstico, agrega una fecha con tu Excel acoplado.")
+        d = df
+        if categorias:
+            filtro = st.multiselect(f"Filtrar por {categorias[0]}", sorted(d[categorias[0]].dropna().astype(str).unique()), placeholder="Todas")
+            if filtro:
+                d = d[d[categorias[0]].astype(str).isin(filtro)]
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Registros", num(len(d)), border=True)
+        m2.metric(f"Total ({etiqueta})" if medida else "Columnas con datos", q(analisis.valores(d, medida).sum()) if medida else d.shape[1], border=True)
+        m3.metric("Completitud", f"{num(d.notna().mean().mean() * 100, 1)} %", border=True)
+        if categorias:
+            top = d[categorias[0]].value_counts()
+            m4.metric(f"{categorias[0]} con más registros", str(top.index[0])[:22] if len(top) else "—",
+                      f"{num(top.iloc[0])} registros" if len(top) else None, delta_color="off", border=True)
+        def pareto_sin_vacios(cat):
+            dd = d[d[cat].astype(str) != "Sin dato"]
+            return graficos.pareto(analisis.pareto(dd if len(dd) else d, cat, medida), cat, etiqueta)
+        if categorias:
+            a, b = st.columns(2)
+            a.plotly_chart(pareto_sin_vacios(categorias[0]), config={"displaylogo": False})
+            if len(categorias) > 1:
+                cat_b = b.selectbox("Comparar por", categorias[1:], label_visibility="collapsed")
+                b.plotly_chart(pareto_sin_vacios(cat_b), config={"displaylogo": False})
+            st.caption("Las gráficas no cuentan las celdas vacías («Sin dato»).")
+        st.plotly_chart(graficos.completitud(d), config={"displaylogo": False})
+        ofrecer_excel_acoplado("⬇️ Agregar fechas y valores: descargar mi Excel acoplado")
         st.stop()
     f1, f2 = st.columns([1, 2])
     dmin, dmax = df[fecha].min().date(), df[fecha].max().date()
@@ -235,7 +319,9 @@ elif pagina.startswith("3"):
 elif pagina.startswith("4"):
     st.subheader("4 · Alertas de la semana")
     if not fecha:
-        st.warning("Las alertas necesitan una columna de fecha.")
+        st.warning("Las alertas comparan semanas, así que necesitan una columna de fecha. "
+                   "Descarga tu Excel acoplado: ya trae la columna de fecha lista para llenar.")
+        ofrecer_excel_acoplado(tipo="primary")
         st.stop()
     st.caption("Compara la última semana completa (lunes a domingo) con el promedio de las 4 anteriores. "
                "Ajusta los umbrales a lo que para tu negocio es una señal de alarma.")
@@ -274,7 +360,9 @@ elif pagina.startswith("4"):
 else:
     st.subheader("5 · Informe para el gerente")
     if not fecha:
-        st.warning("El informe necesita una columna de fecha.")
+        st.warning("El informe del periodo necesita una columna de fecha. Mientras tanto puedes ver el tablero y los hallazgos; "
+                   "para el informe completo, llena la fecha en tu Excel acoplado y vuelve a subirlo.")
+        ofrecer_excel_acoplado(tipo="primary")
         st.stop()
     pron = calcular_pronostico(serie)
     lista = insights.generar(df, fecha, medida, categorias, diag, pron)

@@ -87,3 +87,15 @@ def pronostico(serie: pd.Series, pron: dict, etiqueta: str) -> go.Figure:
                     hovertemplate="%{x|%a %d/%m}<br>%{y:,.0f}<extra></extra>")
     fig.update_xaxes(tickformat="%d/%m")
     return _estilo(fig, f"{etiqueta}: últimos 3 meses y pronóstico de 4 semanas", 380)
+
+
+def completitud(df: pd.DataFrame, max_columnas: int = 15) -> go.Figure:
+    """Porcentaje de celdas llenas por columna (útil cuando el archivo no tiene fechas, como un inventario)."""
+    pct = (df.notna().mean() * 100).sort_values().tail(max_columnas)
+    fig = go.Figure(go.Bar(x=pct.values, y=[str(c)[:30] for c in pct.index], orientation="h",
+                           marker_color=[AZUL if v >= 80 else NARANJA for v in pct.values],
+                           hovertemplate="%{y}: %{x:.0f} % lleno<extra></extra>"))
+    fig = _estilo(fig, "Qué tan completas están las columnas (% de celdas llenas)", max(260, 26 * len(pct) + 80))
+    fig.update_xaxes(range=[0, 100], ticksuffix=" %", showgrid=True, gridcolor="#ecebe6")
+    fig.update_yaxes(tickformat=None, gridcolor="white")
+    return fig
